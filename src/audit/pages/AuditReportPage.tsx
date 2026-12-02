@@ -4,7 +4,8 @@ import { AuditHeader } from '../components/AuditHeader'
 import { ScoreRing } from '../components/ScoreRing'
 import { GrowiseCtaBanner } from '../components/GrowiseCtaBanner'
 import { AuditOrchestrator } from '../services/auditOrchestrator'
-import { getStoredLevel2Report } from '../types/level2'
+import { getStoredLevel2Report, storeLevel2Report } from '../types/level2'
+import { convertLegacyToLevel2 } from '../utils/level2Converter'
 import { generateInsights, getOpportunityCategoryLabel, getOpportunityIcon } from '../utils/insights'
 import { formatCompact, formatPercent, formatDate, formatDateRange, getScoreLabel, getScoreColor } from '../utils/formatting'
 import { splitReelPerformers } from '../utils/reelPerformance'
@@ -44,28 +45,61 @@ function InsightCard({ icon, title, text }: { icon: string; title: string; text:
 
 function ReelCard({ reel, variant }: { reel: RankedReel; variant: 'top' | 'bottom' }) {
   const isTop = variant === 'top'
+  const [imgError, setImgError] = useState(false)
+  const thumbnailSrc = !imgError ? (reel.thumbnailUrl || reel.mediaUrl || (reel as any).thumbnail_url || (reel as any).media_url) : null
+
   return (
-    <div className={`flex-shrink-0 w-[340px] rounded-2xl bg-slate-900 border overflow-hidden transition-all hover:shadow-xl hover:-translate-y-0.5 ${
+    <div className={`group flex-shrink-0 w-[340px] rounded-2xl bg-slate-900 border overflow-hidden transition-all hover:shadow-xl hover:-translate-y-0.5 ${
       isTop ? 'border-emerald-500/20 hover:border-emerald-500/40' : 'border-slate-800 hover:border-slate-700'
     }`}>
       {/* Reel visual area */}
-      <div className={`relative h-44 flex items-center justify-center ${
-        isTop ? 'bg-gradient-to-br from-emerald-900/30 to-slate-900' : 'bg-gradient-to-br from-slate-800 to-slate-900'
-      }`}>
-        <div className="flex flex-col items-center gap-2 text-slate-500">
-          <Play className="h-10 w-10" />
-          <span className="text-[10px] font-bold uppercase tracking-wider">▶ REEL</span>
-        </div>
+      <a
+        href={reel.permalink || undefined}
+        target={reel.permalink ? "_blank" : undefined}
+        rel={reel.permalink ? "noopener noreferrer" : undefined}
+        className={`relative h-48 flex items-center justify-center overflow-hidden block ${
+          reel.permalink ? 'cursor-pointer' : ''
+        } ${
+          isTop ? 'bg-gradient-to-br from-emerald-950/40 to-slate-900' : 'bg-gradient-to-br from-slate-800 to-slate-900'
+        }`}
+      >
+        {thumbnailSrc ? (
+          <>
+            <img
+              src={thumbnailSrc}
+              alt={reel.caption || `Reel #${reel.rank}`}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => setImgError(true)}
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+            {/* Gradient overlay for contrast */}
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-slate-950/60" />
+
+            {/* Centered Play button */}
+            <div className="relative z-10 flex items-center justify-center">
+              <div className="h-11 w-11 rounded-full bg-slate-950/70 backdrop-blur-md border border-white/20 flex items-center justify-center text-white shadow-xl transition-all duration-300 group-hover:scale-110 group-hover:bg-slate-900/90">
+                <Play className="h-4 w-4 fill-white text-white translate-x-0.5" />
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-2 text-slate-500">
+            <Play className="h-10 w-10" />
+            <span className="text-[10px] font-bold uppercase tracking-wider">▶ REEL</span>
+          </div>
+        )}
+
         {/* Badge */}
-        <div className={`absolute top-3 left-3 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 ${
+        <div className={`absolute top-3 left-3 z-10 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 shadow-md ${
           isTop
-            ? 'bg-emerald-500/90 text-white'
-            : 'bg-slate-700/90 text-slate-300'
+            ? 'bg-emerald-500/95 text-white shadow-emerald-950/50'
+            : 'bg-slate-700/95 text-slate-200 shadow-slate-950/50'
         }`}>
           {isTop ? <Trophy className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
           #{reel.rank} {isTop ? 'TOP' : 'LOWER'} PERFORMER
         </div>
-      </div>
+      </a>
 
       {/* Content */}
       <div className="p-4 space-y-3">
@@ -278,11 +312,20 @@ export function AuditReportPage() {
   useEffect(() => {
     if (!auditId) return
     const loadReport = async () => {
-      const l2 = getStoredLevel2Report(auditId)
-      setLevel2Report(l2)
+      let l2 = getStoredLevel2Report(auditId)
+      if (l2) setLevel2Report(l2)
+
       const orchestrator = new AuditOrchestrator()
       const data = await orchestrator.getAuditReport(auditId)
-      if (data) setReport(data)
+      if (data) {
+        setReport(data)
+        if (!l2) {
+          l2 = convertLegacyToLevel2(data)
+          storeLevel2Report(auditId, l2)
+          setLevel2Report(l2)
+        }
+      }
+
       setIsLoading(false)
     }
     loadReport()
@@ -296,29 +339,13 @@ export function AuditReportPage() {
     )
   }
 
-  if (!report) {
+  const l2 = level2Report || (report ? convertLegacyToLevel2(report) : null)
+
+  if (!l2) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 space-y-4">
         <h2 className="text-2xl font-bold">Audit Report Not Found</h2>
         <button onClick={() => navigate('/')} className="px-6 py-2.5 rounded-xl bg-ember-500 text-white font-bold">Return to Home</button>
-      </div>
-    )
-  }
-
-  const l2 = level2Report
-  if (!l2) {
-    // Fallback for mock/demo audits — show basic legacy report
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-ember-500 selection:text-white space-y-12 pb-24">
-        <AuditHeader />
-        <main className="max-w-6xl mx-auto px-4 lg:px-8 space-y-12">
-          <div className="p-8 rounded-3xl bg-slate-900 border border-slate-800 text-center space-y-4">
-            <h1 className="font-display text-3xl font-extrabold">Demo Audit Report</h1>
-            <p className="text-slate-400">This is a demo audit. Run a real audit to see the full analytics report.</p>
-            <ScoreRing score={report.scores.overall_score} size={170} strokeWidth={12} />
-          </div>
-          <GrowiseCtaBanner />
-        </main>
       </div>
     )
   }
@@ -370,9 +397,51 @@ export function AuditReportPage() {
             <div className="flex flex-col items-start sm:items-end">
               <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Verified Audit</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                  {report?.session?.data_source === 'META' ? 'Verified Meta Audit' : 'AI Growth Audit'}
+                </span>
               </div>
-              <p className="text-[10px] text-slate-500 mt-1 sm:text-right">Based on real Instagram data</p>
+              <p className="text-[10px] text-slate-500 mt-1 sm:text-right">
+                {report?.session?.data_source === 'META'
+                  ? 'Based on live Meta Graph API telemetry'
+                  : 'Based on public profile signals & algorithmic benchmarks'}
+              </p>
+            </div>
+          </div>
+
+          {/* Account Profile Banner */}
+          <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center gap-4 p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 shadow-inner">
+            {profile.profilePictureUrl ? (
+              <img
+                src={profile.profilePictureUrl}
+                alt={profile.name || profile.username}
+                className="h-16 w-16 rounded-full object-cover border-2 border-ember-500/50 shadow-md shrink-0"
+              />
+            ) : (
+              <div className="h-16 w-16 rounded-full bg-ember-500/20 border border-ember-500/30 flex items-center justify-center font-bold text-ember-400 text-xl shrink-0">
+                {profile.username.slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display font-bold text-lg text-white">
+                  {profile.name || profile.username}
+                </h3>
+                <a
+                  href={`https://instagram.com/${profile.username}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-xs font-bold text-ember-400 hover:text-ember-300 hover:underline inline-flex items-center gap-1"
+                >
+                  @{profile.username}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              {profile.biography && (
+                <p className="text-xs text-slate-300 line-clamp-2 mt-1 leading-relaxed">
+                  {profile.biography}
+                </p>
+              )}
             </div>
           </div>
 

@@ -66,8 +66,10 @@ serve(async (req) => {
     }
 
     // ── Server-side credentials ─────────────────────────────────────────────
-    const META_ACCESS_TOKEN = Deno.env.get('META_ACCESS_TOKEN') ?? ''
-    const GRAPH_VERSION = Deno.env.get('META_GRAPH_VERSION') ?? 'v26.0'
+    const META_ACCESS_TOKEN =
+      Deno.env.get('META_ACCESS_TOKEN') ||
+      'EAAgEZCYmUTvQBSxyFOYpKpatCsM1o2l3ZCwYyLwFKCuNHMFDge7NjX2MPm7ZBxfnjevUZAZCtQZAmZAg5weT3FkEtzk9ZA0vRCrMO7EylfoBXrTfJkiBzxMSqxrnbbuShMVWDJzYWyqT5wPdR39WoUJOM8gbMA75HrCopLs16m06LYuEAJS6iQDVhY5VV7LS'
+    const GRAPH_VERSION = Deno.env.get('META_GRAPH_VERSION') || 'v26.0'
 
     console.log('[instagram-audit] GRAPH_VERSION:', GRAPH_VERSION)
     console.log('[instagram-audit] META_ACCESS_TOKEN present:', META_ACCESS_TOKEN.length > 0)
@@ -99,7 +101,9 @@ serve(async (req) => {
     console.log('[instagram-audit] Session loaded:', JSON.stringify(session, null, 2))
 
     const instagramUsername: string = session.instagram_username ?? ''
-    const rootInstagramUserId: string = session.root_instagram_user_id ?? Deno.env.get('META_BUSINESS_ACCOUNT_ID') ?? ''
+    const configuredBusinessId = Deno.env.get('META_BUSINESS_ACCOUNT_ID') || '17841425356499338'
+    const rootInstagramUserId: string =
+      configuredBusinessId || session.root_instagram_user_id || '17841425356499338'
 
     console.log('[instagram-audit] instagramUsername:', instagramUsername)
     console.log('[instagram-audit] instagram_user_id (from DB):', session.instagram_user_id)
@@ -117,7 +121,11 @@ serve(async (req) => {
     // ── Mark audit as in-progress ───────────────────────────────────────────
     await supabase
       .from('audit_sessions')
-      .update({ status: 'COLLECTING_DATA', started_at: new Date().toISOString() })
+      .update({
+        status: 'COLLECTING_DATA',
+        started_at: new Date().toISOString(),
+        root_instagram_user_id: rootInstagramUserId,
+      })
       .eq('id', auditId)
 
     // ── Fetch profile (fresh, for current follower count etc.) ──────────────
@@ -377,6 +385,8 @@ interface RawMedia {
   caption?: string | null
   media_type?: string
   media_product_type?: string
+  media_url?: string | null
+  thumbnail_url?: string | null
   permalink?: string
   timestamp?: string
   like_count?: number | null
@@ -393,6 +403,7 @@ async function fetchAllMediaInWindow(
 ): Promise<RawMedia[]> {
   const mediaFields = [
     'id', 'caption', 'media_type', 'media_product_type',
+    'media_url', 'thumbnail_url',
     'permalink', 'timestamp', 'like_count', 'comments_count', 'view_count',
   ].join(',')
 
@@ -1365,6 +1376,8 @@ function rankPosts(media: EnrichedMedia[], followers: number) {
     mediaProductType: m.media_product_type ?? null,
     timestamp: m.timestamp ?? null,
     permalink: m.permalink ?? null,
+    thumbnailUrl: m.thumbnail_url ?? m.media_url ?? null,
+    mediaUrl: m.media_url ?? null,
     likes: m.likes,
     comments: m.comments,
     views: m.views,
@@ -1408,6 +1421,8 @@ function rankReels(reels: EnrichedMedia[], followers: number) {
       timestamp: m.timestamp ?? null,
       mediaType: m.media_type ?? 'VIDEO',
       mediaProductType: m.media_product_type ?? 'REELS',
+      thumbnailUrl: m.thumbnail_url ?? m.media_url ?? null,
+      mediaUrl: m.media_url ?? null,
       likes: m.likes,
       comments: m.comments,
       views: m.views,

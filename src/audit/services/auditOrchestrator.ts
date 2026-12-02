@@ -4,7 +4,8 @@ import { calculateFullAuditScore } from '../engine/overallScorer'
 import { isSupabaseConfigured, supabase } from './supabaseClient'
 import { AnalyticsService } from './analyticsService'
 import type { Level2AuditReport } from '../types/level2'
-import { storeLevel2Report } from '../types/level2'
+import { storeLevel2Report, getStoredLevel2Report } from '../types/level2'
+import { convertLegacyToLevel2 } from '../utils/level2Converter'
 import type {
   AuditLead,
   AuditReport,
@@ -127,6 +128,42 @@ export class AuditOrchestrator {
       created_at: new Date().toISOString(),
       started_at: new Date().toISOString(),
     }
+
+    // Pre-save session immediately so it can always be recovered
+    saveLocalReport({
+      session,
+      profile: {
+        username: cleanUsername,
+        display_name: cleanUsername,
+        bio: '',
+        profile_image_url: '',
+        category: 'Business & Brand',
+        website_url: '',
+        followers_count: 0,
+        following_count: 0,
+        posts_count: 0,
+        is_business_account: true,
+        is_creator_account: false,
+        data_source: session.data_source,
+      },
+      media: [],
+      scores: {
+        audit_id: auditId,
+        profile_score: 0,
+        content_score: 0,
+        reels_score: 0,
+        engagement_score: 0,
+        consistency_score: 0,
+        branding_score: 0,
+        conversion_score: 0,
+        overall_score: 0,
+      },
+      findings: [],
+      recommendations: [],
+      growthPlan: [],
+      lead: null,
+      dataCompleteness: { profile: false, media: false, engagement: false, reels: false },
+    })
 
     if (isSupabaseConfigured && supabase) {
       try {
@@ -271,6 +308,9 @@ export class AuditOrchestrator {
       }
     }
 
+    // Convert to Level2AuditReport and store so the Level-2 UI always renders seamlessly
+    const level2Report = convertLegacyToLevel2(report)
+    storeLevel2Report(auditId, level2Report)
     saveLocalReport(report)
 
     await AnalyticsService.trackEvent('REPORT_GENERATED', auditId, {
@@ -369,7 +409,12 @@ export class AuditOrchestrator {
 
   async getAuditReport(auditId: string): Promise<AuditReport | null> {
     const local = getLocalReports()
-    if (local[auditId]) return local[auditId]
+    if (local[auditId] && (local[auditId].scores?.overall_score ?? 0) > 0) {
+      if (!getStoredLevel2Report(auditId)) {
+        storeLevel2Report(auditId, convertLegacyToLevel2(local[auditId]))
+      }
+      return local[auditId]
+    }
 
     if (isSupabaseConfigured && supabase) {
       try {
@@ -467,7 +512,15 @@ export class AuditOrchestrator {
           .select('*')
           .order('created_at', { ascending: false })
 
-        if (data && data.length > 0) return data
+        if (data && data.length > 0) {
+          const merged = [...localLeads]
+          data.forEach((remoteLead: AuditLead) => {
+            if (!merged.some((l) => l.id === remoteLead.id)) {
+              merged.push(remoteLead)
+            }
+          })
+          return merged
+        }
       } catch (err) {
         console.warn('[AuditOrchestrator] Supabase getAllLeads error:', err)
       }
@@ -477,6 +530,12 @@ export class AuditOrchestrator {
   }
 
   async updateLeadStatus(leadId: string, newStatus: AuditLead['lead_status']): Promise<void> {
+    const memLead = memoryLeadsStore.find((l) => l.id === leadId)
+    if (memLead) {
+      memLead.lead_status = newStatus
+      memLead.updated_at = new Date().toISOString()
+    }
+
     const leads = getLocalLeads()
     const found = leads.find((l) => l.id === leadId)
     if (found) {

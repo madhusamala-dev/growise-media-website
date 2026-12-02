@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -13,6 +14,13 @@ import { useAuditModal } from '../audit/context/AuditModalContext'
 
 export function FreeAudit() {
   const { openAuditModal } = useAuditModal()
+  const [usernameInput, setUsernameInput] = useState('')
+
+  const handleDirectAuditSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!usernameInput.trim()) return
+    openAuditModal(usernameInput.trim())
+  }
   return (
     <section id="audit" className="grain relative bg-ink-900 py-20 lg:py-28">
       <div className="bg-grid absolute inset-0 opacity-40" aria-hidden />
@@ -40,6 +48,47 @@ export function FreeAudit() {
             <p className="mt-4 text-pretty text-base leading-relaxed text-ink-300 sm:text-lg">
               GroWise gives businesses a free AI-powered digital presence audit before they commit to anything. We analyze your public profile signals across platforms to uncover your exact growth potential.
             </p>
+          </Reveal>
+
+          {/* Audit Search Bar directly inside section */}
+          <Reveal delay={180}>
+            <form onSubmit={handleDirectAuditSubmit} className="mx-auto mt-8 max-w-xl space-y-3">
+              <div className="relative flex flex-col sm:flex-row items-stretch gap-2 p-2 rounded-2xl bg-ink-950/90 border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-xl transition-all focus-within:border-ember-500/80 focus-within:ring-2 focus-within:ring-ember-500/20">
+                <div className="relative flex-1 flex items-center pl-3">
+                  <span className="text-ember-400 font-mono text-lg font-bold select-none">@</span>
+                  <input
+                    type="text"
+                    value={usernameInput}
+                    onChange={(e) => setUsernameInput(e.target.value.replace(/^@/, ''))}
+                    placeholder="enter your instagram username"
+                    className="w-full bg-transparent py-3 px-3 text-white placeholder-ink-400 focus:outline-none font-medium text-base sm:text-lg"
+                  />
+                </div>
+                <Button type="submit" size="md" className="shrink-0" disabled={!usernameInput.trim()}>
+                  <Sparkles className="h-4 w-4 text-amber-300" />
+                  <span>Run Free Audit</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </div>
+
+              {/* Sample Quick Pickers */}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs">
+                <span className="text-ink-400 font-medium">Quick samples:</span>
+                {['growisemedia', 'nike', 'demo_cafe', 'demo_fitness'].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    onClick={() => {
+                      setUsernameInput(sample)
+                      openAuditModal(sample)
+                    }}
+                    className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-ink-300 hover:border-ember-500/40 hover:text-white transition-colors"
+                  >
+                    @{sample}
+                  </button>
+                ))}
+              </div>
+            </form>
           </Reveal>
         </div>
 

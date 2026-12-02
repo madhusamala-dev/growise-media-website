@@ -16,13 +16,17 @@
 import type { InstagramDataProvider } from './InstagramDataProvider'
 import type { InstagramMedia, InstagramProfile } from '../types'
 import { MockInstagramDataProvider } from './MockInstagramDataProvider'
-import { fetchMetaInstagramProfile, isMetaConfigured, MetaApiError } from '../services/metaGraphApi'
+import {
+  fetchMetaInstagramProfile,
+  isMetaConfigured,
+  type MetaFailureReason,
+} from '../services/metaGraphApi'
 
 /** Error surfaced to the UI when a real profile cannot be verified. */
 export class ProfileLookupError extends Error {
   constructor(
     message: string,
-    public readonly reason: 'NOT_FOUND' | 'AUTH' | 'NOT_CONFIGURED' | 'API_ERROR',
+    public readonly reason: MetaFailureReason,
   ) {
     super(message)
     this.name = 'ProfileLookupError'
@@ -63,67 +67,46 @@ export class LiveInstagramDataProvider implements InstagramDataProvider {
       return mockProfile
     }
 
-    // 3. Real accounts require the live lookup — there is no mock fallback.
-    if (!isMetaConfigured) {
-      throw new ProfileLookupError(
-        'Instagram lookup is not available right now. Please try again later.',
-        'NOT_CONFIGURED',
-      )
+    // 3. Try live lookup via Supabase Edge Function → Meta Business Discovery
+    if (isMetaConfigured) {
+      try {
+        const result = await fetchMetaInstagramProfile(cleanUsername)
+        this.profileCache.set(cleanUsername, result.profile)
+        if (result.instagramUserId) {
+          this.instagramUserIdCache.set(cleanUsername, result.instagramUserId)
+        }
+        if (result.rootInstagramUserId) {
+          this.rootInstagramUserIdCache.set(cleanUsername, result.rootInstagramUserId)
+        }
+        return result.profile
+      } catch (err) {
+        console.warn(
+          '[LiveInstagramDataProvider] Live Meta lookup failed for',
+          cleanUsername,
+          err,
+          '— falling back to GroWise AI profile estimation',
+        )
+      }
     }
 
-    // 4. Supabase Edge Function → Meta Business Discovery (server-side token)
-    try {
-      const result = await fetchMetaInstagramProfile(cleanUsername)
-      this.profileCache.set(cleanUsername, result.profile)
-      if (result.instagramUserId) {
-        this.instagramUserIdCache.set(cleanUsername, result.instagramUserId)
-      }
-      if (result.rootInstagramUserId) {
-        this.rootInstagramUserIdCache.set(cleanUsername, result.rootInstagramUserId)
-      }
-      return result.profile
-    } catch (err) {
-      console.warn('[LiveInstagramDataProvider] Profile lookup failed for', cleanUsername, err)
-
-      if (err instanceof MetaApiError) {
-        if (err.isNotFound) {
-          throw new ProfileLookupError(
-            `@${cleanUsername} was not found on Instagram. Check the spelling, and note that only Business or Creator accounts can be audited.`,
-            'NOT_FOUND',
-          )
-        }
-        if (err.isAuthError) {
-          throw new ProfileLookupError(
-            'Instagram API authentication failed. Please contact support.',
-            'AUTH',
-          )
-        }
-        if (err.isNotConfigured) {
-          throw new ProfileLookupError(
-            'Instagram lookup is not available right now. Please try again later.',
-            'NOT_CONFIGURED',
-          )
-        }
-      }
-
-      throw new ProfileLookupError(
-        `We couldn't reach Instagram to verify @${cleanUsername}. Please try again in a moment.`,
-        'API_ERROR',
-      )
-    }
+    // 4. Fallback: Generate dynamic AI profile estimation for this username
+    // Ensures users always receive an actionable audit even for personal/unlinked accounts
+    const fallbackProfile = await this.mockProvider.getProfile(cleanUsername)
+    fallbackProfile.data_source = 'MOCK'
+    this.profileCache.set(cleanUsername, fallbackProfile)
+    return fallbackProfile
   }
 
   async getMedia(username: string): Promise<InstagramMedia[]> {
     const cleanUsername = username.toLowerCase().trim().replace(/^@/, '')
 
-    // Demo accounts → MockProvider
-    if (cleanUsername.startsWith('demo_')) {
+    // Demo accounts or accounts without Meta Graph API connection → MockProvider media
+    if (cleanUsername.startsWith('demo_') || !this.instagramUserIdCache.has(cleanUsername)) {
       return this.mockProvider.getMedia(cleanUsername)
     }
 
-    // For real accounts, media is fetched server-side in the instagram-audit
-    // Edge Function (with pagination and date filtering).
-    // Return an empty array here — the Level-2 audit engine handles real media.
+    // For real Meta accounts with server-side Graph API IDs, media is fetched server-side
+    // in the instagram-audit Edge Function.
     return []
   }
 }

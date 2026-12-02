@@ -160,6 +160,8 @@ export interface RankedPost {
   mediaProductType: string | null
   timestamp: string | null
   permalink: string | null
+  thumbnailUrl?: string | null
+  mediaUrl?: string | null
   likes: number
   comments: number
   views: number | null
@@ -179,6 +181,8 @@ export interface RankedReel {
   timestamp: string | null
   mediaType: string
   mediaProductType: string
+  thumbnailUrl?: string | null
+  mediaUrl?: string | null
   likes: number
   comments: number
   views: number | null
@@ -205,29 +209,40 @@ export interface Opportunity {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// STORAGE KEY
+// STORAGE KEY & IN-MEMORY STORE
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const LEVEL2_STORAGE_KEY = 'growise_level2_reports_v1'
 
+const memoryLevel2Store: Record<string, Level2AuditReport> = {}
+
 export function getStoredLevel2Report(auditId: string): Level2AuditReport | null {
-  try {
-    const raw = localStorage.getItem(LEVEL2_STORAGE_KEY)
-    if (!raw) return null
-    const store = JSON.parse(raw) as Record<string, Level2AuditReport>
-    return store[auditId] ?? null
-  } catch {
-    return null
+  if (memoryLevel2Store[auditId]) {
+    return memoryLevel2Store[auditId]
   }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(LEVEL2_STORAGE_KEY)
+      if (!raw) return null
+      const store = JSON.parse(raw) as Record<string, Level2AuditReport>
+      return store[auditId] ?? null
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 export function storeLevel2Report(auditId: string, report: Level2AuditReport): void {
-  try {
-    const raw = localStorage.getItem(LEVEL2_STORAGE_KEY)
-    const store = raw ? (JSON.parse(raw) as Record<string, Level2AuditReport>) : {}
-    store[auditId] = report
-    localStorage.setItem(LEVEL2_STORAGE_KEY, JSON.stringify(store))
-  } catch (e) {
-    console.warn('[level2] Failed to persist report to localStorage:', e)
+  memoryLevel2Store[auditId] = report
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(LEVEL2_STORAGE_KEY)
+      const store = raw ? (JSON.parse(raw) as Record<string, Level2AuditReport>) : {}
+      store[auditId] = report
+      localStorage.setItem(LEVEL2_STORAGE_KEY, JSON.stringify(store))
+    } catch (e) {
+      console.warn('[level2] Failed to persist report to localStorage:', e)
+    }
   }
 }

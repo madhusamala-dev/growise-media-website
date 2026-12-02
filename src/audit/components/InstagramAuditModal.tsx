@@ -9,9 +9,10 @@ import {
   RotateCcw,
   ShieldCheck,
   AlertCircle,
+  AlertTriangle,
 } from 'lucide-react'
 import { normalizeInstagramUsername } from '../utils/usernameNormalizer'
-import { LiveInstagramDataProvider } from '../providers/LiveInstagramDataProvider'
+import { LiveInstagramDataProvider, ProfileLookupError } from '../providers/LiveInstagramDataProvider'
 import { AuditOrchestrator } from '../services/auditOrchestrator'
 import { AUDIT_CONFIG } from '../config/auditConfig'
 import type { InstagramProfile } from '../types'
@@ -34,6 +35,7 @@ export function InstagramAuditModal({
   const [step, setStep] = useState<FlowStep>('INPUT')
   const [usernameInput, setUsernameInput] = useState(initialUsername || '')
   const [error, setError] = useState<string | null>(null)
+  const [errorReason, setErrorReason] = useState<string | null>(null)
   const [fetchedProfile, setFetchedProfile] = useState<InstagramProfile | null>(null)
   // Instagram User IDs returned by the edge function — never sent by the user
   const [instagramUserId, setInstagramUserId] = useState<string>('')
@@ -41,10 +43,12 @@ export function InstagramAuditModal({
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   useEffect(() => {
-    if (initialUsername) {
-      setUsernameInput(initialUsername.replace(/^@/, ''))
+    if (isOpen && initialUsername) {
+      const clean = initialUsername.replace(/^@/, '')
+      setUsernameInput(clean)
+      handleFetchProfileFor(clean)
     }
-  }, [initialUsername])
+  }, [isOpen, initialUsername])
 
   // Reset modal state when closed
   useEffect(() => {
@@ -52,6 +56,7 @@ export function InstagramAuditModal({
       setTimeout(() => {
         setStep('INPUT')
         setError(null)
+        setErrorReason(null)
         setFetchedProfile(null)
         setInstagramUserId('')
         setRootInstagramUserId('')
@@ -62,13 +67,15 @@ export function InstagramAuditModal({
 
   if (!isOpen) return null
 
-  const handleFetchProfile = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault()
+  const handleFetchProfileFor = async (targetUsername: string) => {
     setError(null)
+    setErrorReason(null)
 
-    const normalized = normalizeInstagramUsername(usernameInput)
+    const normalized = normalizeInstagramUsername(targetUsername)
     if (!normalized.isValid) {
       setError(normalized.error || 'Please enter a valid Instagram username')
+      setErrorReason('INVALID_USERNAME')
+      setStep('INPUT')
       return
     }
 
@@ -87,10 +94,21 @@ export function InstagramAuditModal({
       setRootInstagramUserId(rootIgUserId)
       setStep('CONFIRM')
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Could not connect to Instagram API. Please try again.'
-      setError(message)
+      if (err instanceof ProfileLookupError) {
+        setError(err.message)
+        setErrorReason(err.reason)
+      } else {
+        const message = err instanceof Error ? err.message : 'Could not connect to Instagram API. Please try again.'
+        setError(message)
+        setErrorReason('API_ERROR')
+      }
       setStep('INPUT')
     }
+  }
+
+  const handleFetchProfile = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    await handleFetchProfileFor(usernameInput)
   }
 
   const handleConfirmAndStartAudit = async () => {
@@ -112,6 +130,7 @@ export function InstagramAuditModal({
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to initiate audit session.'
       setError(message)
+      setErrorReason('API_ERROR')
       setStep('CONFIRM')
       setIsSubmitting(false)
     }
@@ -174,7 +193,10 @@ export function InstagramAuditModal({
                   value={usernameInput}
                   onChange={(e) => {
                     setUsernameInput(e.target.value.replace(/^@/, ''))
-                    if (error) setError(null)
+                    if (error) {
+                      setError(null)
+                      setErrorReason(null)
+                    }
                   }}
                   placeholder="yourusername"
                   className="w-full bg-transparent py-2.5 px-2 text-white font-mono text-base sm:text-lg focus:outline-none placeholder-slate-600 font-bold"
@@ -182,12 +204,82 @@ export function InstagramAuditModal({
                 />
               </div>
 
-              {error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{error}</span>
+              {error && errorReason === 'NOT_BUSINESS' ? (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200/90 space-y-2.5 animate-fade-in">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold text-amber-300 text-sm">
+                        Professional or Creator Account Required
+                      </p>
+                      <p className="text-amber-200/80 leading-relaxed">
+                        <strong className="text-white">@{usernameInput}</strong> is currently a personal or private account. Meta's official API only shares analytics for public <strong className="text-amber-300">Business</strong>, <strong className="text-amber-300">Creator</strong>, or <strong className="text-amber-300">Professional</strong> accounts.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="pl-7 pt-2 border-t border-amber-500/20 text-[11px] space-y-1">
+                    <p className="font-semibold text-amber-300">How to switch for free in 15 seconds:</p>
+                    <ol className="list-decimal list-inside space-y-1 text-slate-300 pl-0.5">
+                      <li>Open Instagram app &rarr; your profile &rarr; tap menu (<span className="text-white">☰</span>)</li>
+                      <li>Go to <strong className="text-white">Settings & privacy</strong> &rarr; <strong className="text-white">Account type and tools</strong></li>
+                      <li>Tap <strong className="text-amber-400">Switch to professional account</strong>, choose Creator or Business, and return here!</li>
+                    </ol>
+                  </div>
                 </div>
-              )}
+              ) : error && errorReason === 'ACCOUNT_UNVERIFIED' ? (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200/90 space-y-3 animate-fade-in">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold text-amber-300 text-sm">
+                        Could Not Verify @{usernameInput}
+                      </p>
+                      <p className="text-amber-200/80 leading-relaxed">
+                        Instagram was unable to verify a public Business or Creator account for <strong className="text-white">@{usernameInput}</strong>. Please check the following:
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pl-7 space-y-2.5 text-[11px]">
+                    <div className="flex items-start gap-2">
+                      <span className="font-bold text-amber-400">1.</span>
+                      <p className="text-slate-300">
+                        <strong className="text-white">Check spelling:</strong> Verify there are no typos in the username.
+                      </p>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <span className="font-bold text-amber-400">2.</span>
+                      <div className="space-y-1">
+                        <p className="text-slate-300">
+                          <strong className="text-white">Personal / Private account:</strong> Meta only permits audits on public <strong className="text-amber-300">Business</strong> or <strong className="text-amber-300">Creator</strong> accounts.
+                        </p>
+                        <p className="text-amber-300/80">
+                          To switch for free: Open Instagram &rarr; <strong className="text-white">Settings & privacy</strong> &rarr; <strong className="text-white">Account type and tools</strong> &rarr; <span className="text-amber-400 font-semibold">Switch to professional account</span>.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : error && errorReason === 'NOT_FOUND' ? (
+                <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 space-y-1.5 animate-fade-in">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-rose-300 text-sm">
+                        Instagram Account Not Found
+                      </p>
+                      <p className="text-rose-200/80 leading-relaxed mt-0.5">
+                        We couldn't find an Instagram profile for <strong className="text-white">@{usernameInput}</strong>. Please check for any typos or verify that the handle exists on Instagram.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : error ? (
+                <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400 flex items-start gap-2.5 animate-fade-in">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{error}</span>
+                </div>
+              ) : null}
 
               {/* Quick Demo Pickers */}
               <div className="space-y-1.5 pt-1">
@@ -202,6 +294,7 @@ export function InstagramAuditModal({
                       onClick={() => {
                         setUsernameInput(acc.id)
                         setError(null)
+                        setErrorReason(null)
                       }}
                       className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] font-mono text-slate-300 transition-colors"
                     >
@@ -251,10 +344,17 @@ export function InstagramAuditModal({
         {step === 'CONFIRM' && fetchedProfile && (
           <div className="space-y-6 animate-fade-in">
             <div className="text-center space-y-1">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center justify-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Instagram Account Found
-              </span>
+              {fetchedProfile.data_source === 'META' ? (
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center justify-center gap-1">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Verified Meta Instagram Account
+                </span>
+              ) : (
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center justify-center gap-1">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  GroWise AI Profile Signals Detected
+                </span>
+              )}
               <h4 className="font-display text-xl font-bold text-white">
                 Is this your Instagram account?
               </h4>

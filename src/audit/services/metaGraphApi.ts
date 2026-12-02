@@ -125,6 +125,8 @@ export async function fetchMetaInstagramProfile(
 export type MetaFailureReason =
   | 'INVALID_USERNAME'
   | 'NOT_FOUND'
+  | 'NOT_BUSINESS'
+  | 'ACCOUNT_UNVERIFIED'
   | 'AUTH'
   | 'NOT_CONFIGURED'
   | 'API_ERROR'
@@ -151,9 +153,19 @@ export class MetaApiError extends Error {
     this.type = details.type
   }
 
-  /** True when the target IG account could not be found or is private/non-business */
+  /** True when the target IG account does not exist */
   get isNotFound() {
-    return this.reason === 'NOT_FOUND' || this.code === 100 || this.subcode === 33
+    return this.reason === 'NOT_FOUND'
+  }
+
+  /** True when the target IG account exists but is personal or private (not Business/Creator) */
+  get isNotBusiness() {
+    return this.reason === 'NOT_BUSINESS'
+  }
+
+  /** True when Meta could not find the account and it could be a typo or personal account */
+  get isAccountUnverified() {
+    return this.reason === 'ACCOUNT_UNVERIFIED'
   }
 
   /** True when the access token is invalid or expired */
